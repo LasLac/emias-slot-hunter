@@ -409,3 +409,19 @@ test('итог прогона без окошка и без ожидания (ц
   const text = ui.describeDryRunItem({ title: 'Терапевт', would: null, waiting: false, warnings: [], notes: ['к этому врачу уже есть запись на 2026-12-02 10:00'] });
   assert.match(text, /^Терапевт: искать не нужно\n  · к этому врачу уже есть запись/);
 });
+
+test('первичная запись: при блокировке специальности не создаём запись', async () => {
+  const api = fakeApi([['chatBot/check', ok({ specialityBlocked: true, inquiryPurposeBlock: false })]]);
+  const t = createTargets({ api, filters, util });
+  assert.equal((await t.precheck(specTarget,cand)).blocked,true);
+  const result = await t.act(specTarget,cand,{now:NOW,appointments:[]});
+  assert.equal(result.ok,false);
+  assert.equal(result.action,'stopTarget');
+  assert.ok(!api.calls.some(c=>c.path.includes('createAppointment')));
+});
+test('первичная запись: обязательная жалоба без идентификатора требует ручного действия', async () => {
+  const api = fakeApi([['chatBot/check',ok({inquiryPurposeBlock:false,complaint:{isRequired:true}})]]);
+  const result = await createTargets({api,filters,util}).act(specTarget,cand,{now:NOW,appointments:[]});
+  assert.equal(result.ok,false);
+  assert.ok(!api.calls.some(c=>c.path.includes('createAppointment')));
+});

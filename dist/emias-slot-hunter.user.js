@@ -777,7 +777,7 @@
     // охотник их не заполняет. Перенос записи анкету не просит, поэтому
     // быстрый путь: записаться на сайте один раз, а потом переносить раньше.
     const PURPOSE_BLOCK_MESSAGE = 'ЕМИАС просит перед записью заполнить анкету о симптомах, сам охотник её не заполняет. '
-      + 'Запишитесь на сайте на любое свободное время, а потом выберите эту запись в охотнике: перенос анкету не просит, и охотник поищет время раньше.';
+      + 'Откройте запись к этому врачу на сайте ЕМИАС и заполните анкету самостоятельно. Если запись уже появилась, охотник сможет искать более раннее время.';
 
     // Рекурсивно собираем доступные ресурсы (кабинеты/врачей) из ответа ЕМИАС.
     // Ветки notAvailable* пропускаем — это места, где приёма нет; собственные
@@ -924,7 +924,7 @@
       if (t.scenario !== 'bookSpeciality' || !cand || !t.purpose) return null;
       const check = await api.post('v6/chatBot/check', checkBody(t, cand));
       const rules = check.ok && check.json && check.json.payload;
-      if (rules && typeof rules === 'object' && !Array.isArray(rules) && rules.inquiryPurposeBlock) {
+      if (rules && typeof rules === 'object' && !Array.isArray(rules) && (rules.inquiryPurposeBlock || rules.specialityBlocked || (rules.complaint && rules.complaint.isRequired && rules.complaint.id == null))) {
         return { blocked: true, message: PURPOSE_BLOCK_MESSAGE };
       }
       return null;
@@ -1268,7 +1268,7 @@
               action: (check.explained && check.explained.action) || null,
             };
           }
-          if (rules.inquiryPurposeBlock) return { ok: false, verified: false, message: PURPOSE_BLOCK_MESSAGE, action: 'stopTarget' };
+          if (rules.inquiryPurposeBlock || rules.specialityBlocked || (rules.complaint && rules.complaint.isRequired && rules.complaint.id == null)) return { ok: false, verified: false, message: PURPOSE_BLOCK_MESSAGE, action: 'stopTarget' };
           const body = { ...base, inquiryPurposeId: t.purpose.inquiryPurposeId, inquiryPurposeCode: t.purpose.inquiryPurposeCode };
           if (cand.receptionTypeId != null) body.receptionTypeId = cand.receptionTypeId;
           if (rules.complaint && rules.complaint.id != null) body.complaintId = rules.complaint.id;
@@ -2777,7 +2777,7 @@
   // (версия с «-test»): перед записью к терапевту и другим врачам ЕМИАС
   // часто просит анкету о симптомах, а охотник её не заполняет. В
   // публичной версии этот блок скрыт, пока анкета не будет решена.
-  const SPECIALITY_BOOKING = /-test\./.test(String(globalThis.EmiasCore.VERSION || ''));
+  const SPECIALITY_BOOKING = true;
   const ui = createUiState();
   const storage = window.localStorage;
 
@@ -3658,7 +3658,7 @@
     }
     const specs = wizard.specialities || [];
     const rest = specs.filter((o) => !isSelected(o));
-    if (!rest.length) return box;
+    if (!rest.length) { if (!chosen.length) box.appendChild(h('p',{class:'esh-note',text:'ЕМИАС не предоставил специальности для самостоятельной записи.'})); return box; }
     const select = h('select', {
       class: 'esh-select',
       onchange: (e) => {
@@ -3673,7 +3673,7 @@
         text: o.supported === false ? `${o.title} (пока не умею)` : o.title })),
     ]);
     box.appendChild(select);
-    box.appendChild(h('p', { class: 'esh-note', text: 'Например, к терапевту или педиатру. Охотник запишет к любому свободному врачу этой специальности, а на шаге 2 можно выбрать адрес и врача по фамилии.' }));
+    box.appendChild(h('p', { class: 'esh-note', text: 'Выберите специальность, даже если сейчас нет талонов. На шаге 2 задайте цель визита, адрес и фамилию. Если ЕМИАС требует медицинскую анкету, заполните её самостоятельно на сайте.' }));
     return box;
   }
 
@@ -3703,7 +3703,7 @@
         when: 'earlier',
         day: '', dateFrom: '', dateTo: '', timeFrom: '', timeTo: '',
         where: option.address ? 'sameCampus' : 'any', addressContains: '',
-        respectTravel: true, mode: 'auto', purpose: 'unwell', afterBooking: 'stop',
+        respectTravel: true, mode: option.scenario === 'bookSpeciality' ? 'confirm' : 'auto', purpose: 'unwell', afterBooking: 'stop',
         addrAny: [], addrNone: [], doctor: 'any', docAny: [], docNone: [], open: null, whenPreset: 'asap',
         specPurposeId: null,
     };
@@ -3957,6 +3957,7 @@
 
   function stepTwoError(option, form) {
     if (option.scenario === 'bookSpeciality' && option.purposesError) return option.purposesError;
+    if (option.scenario === 'bookSpeciality' && !(option.purposes || []).length) return 'ЕМИАС не предоставил цели визита';
     if (form.whenPreset === 'windows') {
       if (!(form.windows || []).length) return 'добавьте хотя бы одно условие';
       for (const w of form.windows) {

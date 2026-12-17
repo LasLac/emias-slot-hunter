@@ -19,7 +19,7 @@
   // (версия с «-test»): перед записью к терапевту и другим врачам ЕМИАС
   // часто просит анкету о симптомах, а охотник её не заполняет. В
   // публичной версии этот блок скрыт, пока анкета не будет решена.
-  const SPECIALITY_BOOKING = /-test\./.test(String(globalThis.EmiasCore.VERSION || ''));
+  const SPECIALITY_BOOKING = true;
   const ui = createUiState();
   const storage = window.localStorage;
 
@@ -900,7 +900,7 @@
     }
     const specs = wizard.specialities || [];
     const rest = specs.filter((o) => !isSelected(o));
-    if (!rest.length) return box;
+    if (!rest.length) { if (!chosen.length) box.appendChild(h('p',{class:'esh-note',text:'ЕМИАС не предоставил специальности для самостоятельной записи.'})); return box; }
     const select = h('select', {
       class: 'esh-select',
       onchange: (e) => {
@@ -915,7 +915,7 @@
         text: o.supported === false ? `${o.title} (пока не умею)` : o.title })),
     ]);
     box.appendChild(select);
-    box.appendChild(h('p', { class: 'esh-note', text: 'Например, к терапевту или педиатру. Охотник запишет к любому свободному врачу этой специальности, а на шаге 2 можно выбрать адрес и врача по фамилии.' }));
+    box.appendChild(h('p', { class: 'esh-note', text: 'Выберите специальность, даже если сейчас нет талонов. На шаге 2 задайте цель визита, адрес и фамилию. Если ЕМИАС требует медицинскую анкету, заполните её самостоятельно на сайте.' }));
     return box;
   }
 
@@ -945,7 +945,7 @@
         when: 'earlier',
         day: '', dateFrom: '', dateTo: '', timeFrom: '', timeTo: '',
         where: option.address ? 'sameCampus' : 'any', addressContains: '',
-        respectTravel: true, mode: 'auto', purpose: 'unwell', afterBooking: 'stop',
+        respectTravel: true, mode: option.scenario === 'bookSpeciality' ? 'confirm' : 'auto', purpose: 'unwell', afterBooking: 'stop',
         addrAny: [], addrNone: [], doctor: 'any', docAny: [], docNone: [], open: null, whenPreset: 'asap',
         specPurposeId: null,
     };
@@ -1199,6 +1199,7 @@
 
   function stepTwoError(option, form) {
     if (option.scenario === 'bookSpeciality' && option.purposesError) return option.purposesError;
+    if (option.scenario === 'bookSpeciality' && !(option.purposes || []).length) return 'ЕМИАС не предоставил цели визита';
     if (form.whenPreset === 'windows') {
       if (!(form.windows || []).length) return 'добавьте хотя бы одно условие';
       for (const w of form.windows) {

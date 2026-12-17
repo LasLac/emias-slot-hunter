@@ -21,7 +21,7 @@
     // охотник их не заполняет. Перенос записи анкету не просит, поэтому
     // быстрый путь: записаться на сайте один раз, а потом переносить раньше.
     const PURPOSE_BLOCK_MESSAGE = 'ЕМИАС просит перед записью заполнить анкету о симптомах, сам охотник её не заполняет. '
-      + 'Запишитесь на сайте на любое свободное время, а потом выберите эту запись в охотнике: перенос анкету не просит, и охотник поищет время раньше.';
+      + 'Откройте запись к этому врачу на сайте ЕМИАС и заполните анкету самостоятельно. Если запись уже появилась, охотник сможет искать более раннее время.';
 
     // Рекурсивно собираем доступные ресурсы (кабинеты/врачей) из ответа ЕМИАС.
     // Ветки notAvailable* пропускаем — это места, где приёма нет; собственные
@@ -168,7 +168,7 @@
       if (t.scenario !== 'bookSpeciality' || !cand || !t.purpose) return null;
       const check = await api.post('v6/chatBot/check', checkBody(t, cand));
       const rules = check.ok && check.json && check.json.payload;
-      if (rules && typeof rules === 'object' && !Array.isArray(rules) && rules.inquiryPurposeBlock) {
+      if (rules && typeof rules === 'object' && !Array.isArray(rules) && (rules.inquiryPurposeBlock || rules.specialityBlocked || (rules.complaint && rules.complaint.isRequired && rules.complaint.id == null))) {
         return { blocked: true, message: PURPOSE_BLOCK_MESSAGE };
       }
       return null;
@@ -512,7 +512,7 @@
               action: (check.explained && check.explained.action) || null,
             };
           }
-          if (rules.inquiryPurposeBlock) return { ok: false, verified: false, message: PURPOSE_BLOCK_MESSAGE, action: 'stopTarget' };
+          if (rules.inquiryPurposeBlock || rules.specialityBlocked || (rules.complaint && rules.complaint.isRequired && rules.complaint.id == null)) return { ok: false, verified: false, message: PURPOSE_BLOCK_MESSAGE, action: 'stopTarget' };
           const body = { ...base, inquiryPurposeId: t.purpose.inquiryPurposeId, inquiryPurposeCode: t.purpose.inquiryPurposeCode };
           if (cand.receptionTypeId != null) body.receptionTypeId = cand.receptionTypeId;
           if (rules.complaint && rules.complaint.id != null) body.complaintId = rules.complaint.id;
