@@ -197,6 +197,49 @@
       return api.post('v5/saOrchestrator/getDoctorsInfo', { appointmentId: t.source.appointmentId, purposeReceptionForm: 'personal' });
     }
 
+    // Список адресов из ответа каталога, включая недоступные ресурсы.
+    // Не подменяем адрес кабинета адресом другого кабинета при выборе слота.
+    async function clinics(t, now) {
+      if (!SUPPORTED_SCENARIOS.has(t.scenario)) throw new Error(UNSUPPORTED_MESSAGE);
+      if (now < api.backoffUntil()) throw new Error('ЕМИАС попросил паузу. Попробуйте позже.');
+      const res = await listResources(t, period(t, now));
+      if (!res.ok) throw new Error(res.explained ? res.explained.message : 'ЕМИАС не отдал список учреждений');
+      const found = new Map();
+      function add(address, name) {
+        if (typeof address !== 'string' || !address.trim()) return;
+        const key = address.trim().replace(/\s+/g, ' ').toLowerCase().replace(/ё/g,'е');
+        const prev = found.get(key);
+        if (!prev || (!prev.name && name)) found.set(key, {address: address.trim(), name: typeof name === 'string' ? name : ''});
+      }
+      function walk(node, name) {
+        if (Array.isArray(node)) { node.forEach(n => walk(n,name)); return; }
+        if (!node || typeof node !== 'object') return;
+        const title = node.lpuShortName || node.lpuName || node.moName || name || '';
+        add(node.defaultAddress, title);
+        for (const v of Object.values(node)) if (v && typeof v === 'object') walk(v,title);
+      }
+      walk(res.json && res.json.payload, '');
+      // Некоторые ответы содержат ресурсы без адресов. Запрашиваем расписание
+      // только таких кабинетов, как при обычном холостом прогоне.
+      const resources = t.scenario === 'bookSpeciality'
+        ? specialityResources(res.json && res.json.payload, specialityCodes(t), {})
+        : collectResources(res.json && res.json.payload);
+      for (const r of resources) {
+        for (const cr of r.complexResource) {
+          if (cr.room && cr.room.defaultAddress) continue;
+          if (now < api.backoffUntil()) return {items:[...found.values()], partial:true};
+          const body = {availableResourceId:r.id,complexResourceId:cr.id,period:period(t,now)};
+          if (isShift(t)) body.appointmentId = t.source.appointmentId;
+          if ((isShift(t) || isReferralBooking(t)) && t.source.referralId) body.referralId = t.source.referralId;
+          if (t.purpose && t.purpose.inquiryPurposeId && (isReferralBooking(t) || t.scenario === 'bookSpeciality')) body.inquiryPurposeId = t.purpose.inquiryPurposeId;
+          const s = await api.post('v4/saOrchestrator/getAvailableResourceScheduleInfo',body);
+          if (s.ok) add(scheduleAddress(s.json && s.json.payload,cr.id),'');
+          else if (now < api.backoffUntil()) return {items:[...found.values()],partial:true};
+        }
+      }
+      return {items:[...found.values()].sort((a,b)=>a.address.localeCompare(b.address,'ru')),partial:false};
+    }
+
     async function search(t, ctx) {
       if (!SUPPORTED_SCENARIOS.has(t.scenario)) {
         return { candidates: [], rejected: [], notes: [UNSUPPORTED_MESSAGE], action: null };
@@ -320,6 +363,7 @@
           // же кабинета (тот же cr.id, чужой адрес сюда не попадёт).
           const address = scheduleAddress(s.json.payload, cr.id) || (cr.room && cr.room.defaultAddress) || '';
           if (!address) { addressUnknown++; continue; }
+          if (!filters.selectedAddressMatches(address, t.clinicAddresses)) { addressMismatch++; skippedAddresses.add(address); continue; }
           // Фильтр адреса с несколькими ключами («+знамя труда -шишкин», см.
           // filters.addressMatches) — на месте прежнего одиночного includes().
           if (t.addressContains && !filters.addressMatches(address, t.addressContains)) { addressMismatch++; skippedAddresses.add(address); continue; }
@@ -527,7 +571,7 @@
       return { ok: true, verified: true, message: 'Готово', newAppointment: verify.found, action: null };
     }
 
-    return { search, act, precheck };
+    return { search, act, precheck, clinics };
   }
 
   const api = { createTargets };

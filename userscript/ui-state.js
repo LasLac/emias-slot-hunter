@@ -76,6 +76,7 @@
         timeTo: form.timeTo || null,
         addressContains: form.where === 'sameCampus' ? stripCampus(option.address)
           : form.where === 'contains' ? (form.addressContains || null) : null,
+        ...(form.where === 'clinics' ? {clinicAddresses:[...(form.clinicAddresses || [])]} : {}),
         prefer: form.preferUntil ? { until: form.preferUntil, timeTo: form.preferTimeTo || null } : null,
         near: form.nearStart && form.nearEnd ? { start: form.nearStart, end: form.nearEnd } : null,
         // Запас на дорогу между записями — всегда (см. travelOk в core/filters.js):
@@ -143,6 +144,7 @@
       else if (t.timeFrom) parts.push(`время после ${t.timeFrom}`);
       else if (t.timeTo) parts.push(`время до ${t.timeTo}`);
       if (Array.isArray(t.windows)) parts.push('условия (или): ' + t.windows.map(w => [w.dateFrom || 'любая дата', w.dateTo || 'без конца', (w.days || []).map(d => ['Вс','Пн','Вт','Ср','Чт','Пт','Сб'][d]).join(' '), w.timeFrom || '00:00', w.timeTo || '23:59'].join(' / ')).join('; '));
+      if (Array.isArray(t.clinicAddresses)) parts.push('поликлиники: ' + t.clinicAddresses.join('; '));
       if (t.addressContains) parts.push(`адрес: ${humanFilter(t.addressContains)}`);
       if (t.doctorContains) parts.push(`врач: ${humanFilter(t.doctorContains)}`);
       if (t.prefer) {
@@ -334,6 +336,7 @@
         const tags = filterToTags(t.addressContains);
         Object.assign(f, { where: 'list', addrAny: tags.any, addrNone: tags.none });
       }
+      if (Array.isArray(t.clinicAddresses)) Object.assign(f,{where:'clinics',clinicAddresses:[...t.clinicAddresses]});
       if (t.doctorContains) {
         const tags = filterToTags(t.doctorContains);
         Object.assign(f, { doctor: 'byName', docAny: tags.any, docNone: tags.none });

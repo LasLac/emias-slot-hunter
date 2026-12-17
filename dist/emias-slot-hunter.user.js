@@ -171,6 +171,13 @@
     return f.any.some((kw) => a.includes(kw));
   }
 
+  function selectedAddressMatches(address, selected) {
+    if (!Array.isArray(selected)) return true;
+    const norm = a => String(a || '').replace(/\s+/g,' ').trim().toLowerCase().replace(/ё/g,'е');
+    const key = norm(address);
+    return !!key && selected.some(a => norm(a) === key);
+  }
+
   function createFilters(util) {
     const { toMs, slotHHMM, distTo, campus } = util;
 
@@ -253,10 +260,10 @@
         if (t.timeFrom && hhmm < t.timeFrom) return false;
         if (t.timeTo && hhmm > t.timeTo) return false;
       }
-      if (t.addressContains) {
+      if (t.addressContains || Array.isArray(t.clinicAddresses)) {
         const selfId = t.selfId != null ? t.selfId : (t.source && t.source.appointmentId);
         const self = (appointments || []).find((a) => String(a.id) === String(selfId));
-        if (!self || !addressMatches(self.lpuAddress, t.addressContains)) return false;
+        if (!self || !addressMatches(self.lpuAddress, t.addressContains) || !selectedAddressMatches(self.lpuAddress, t.clinicAddresses)) return false;
       }
       return true;
     }
@@ -338,7 +345,7 @@
     // parseAddressFilter/addressMatches отдаем и здесь: коллеги берут соседей
     // через фабрики (createTargets({ filters })), и targets.search() зовёт
     // именно filters.addressMatches.
-    return { pickSlots, travelOk, slotComparator, addressMatches, effectiveTarget };
+    return { pickSlots, travelOk, slotComparator, addressMatches, selectedAddressMatches, effectiveTarget };
   }
 
   const api = { createFilters, parseAddressFilter, addressMatches };
@@ -946,6 +953,49 @@
       return api.post('v5/saOrchestrator/getDoctorsInfo', { appointmentId: t.source.appointmentId, purposeReceptionForm: 'personal' });
     }
 
+    // Список адресов из ответа каталога, включая недоступные ресурсы.
+    // Не подменяем адрес кабинета адресом другого кабинета при выборе слота.
+    async function clinics(t, now) {
+      if (!SUPPORTED_SCENARIOS.has(t.scenario)) throw new Error(UNSUPPORTED_MESSAGE);
+      if (now < api.backoffUntil()) throw new Error('ЕМИАС попросил паузу. Попробуйте позже.');
+      const res = await listResources(t, period(t, now));
+      if (!res.ok) throw new Error(res.explained ? res.explained.message : 'ЕМИАС не отдал список учреждений');
+      const found = new Map();
+      function add(address, name) {
+        if (typeof address !== 'string' || !address.trim()) return;
+        const key = address.trim().replace(/\s+/g, ' ').toLowerCase().replace(/ё/g,'е');
+        const prev = found.get(key);
+        if (!prev || (!prev.name && name)) found.set(key, {address: address.trim(), name: typeof name === 'string' ? name : ''});
+      }
+      function walk(node, name) {
+        if (Array.isArray(node)) { node.forEach(n => walk(n,name)); return; }
+        if (!node || typeof node !== 'object') return;
+        const title = node.lpuShortName || node.lpuName || node.moName || name || '';
+        add(node.defaultAddress, title);
+        for (const v of Object.values(node)) if (v && typeof v === 'object') walk(v,title);
+      }
+      walk(res.json && res.json.payload, '');
+      // Некоторые ответы содержат ресурсы без адресов. Запрашиваем расписание
+      // только таких кабинетов, как при обычном холостом прогоне.
+      const resources = t.scenario === 'bookSpeciality'
+        ? specialityResources(res.json && res.json.payload, specialityCodes(t), {})
+        : collectResources(res.json && res.json.payload);
+      for (const r of resources) {
+        for (const cr of r.complexResource) {
+          if (cr.room && cr.room.defaultAddress) continue;
+          if (now < api.backoffUntil()) return {items:[...found.values()], partial:true};
+          const body = {availableResourceId:r.id,complexResourceId:cr.id,period:period(t,now)};
+          if (isShift(t)) body.appointmentId = t.source.appointmentId;
+          if ((isShift(t) || isReferralBooking(t)) && t.source.referralId) body.referralId = t.source.referralId;
+          if (t.purpose && t.purpose.inquiryPurposeId && (isReferralBooking(t) || t.scenario === 'bookSpeciality')) body.inquiryPurposeId = t.purpose.inquiryPurposeId;
+          const s = await api.post('v4/saOrchestrator/getAvailableResourceScheduleInfo',body);
+          if (s.ok) add(scheduleAddress(s.json && s.json.payload,cr.id),'');
+          else if (now < api.backoffUntil()) return {items:[...found.values()],partial:true};
+        }
+      }
+      return {items:[...found.values()].sort((a,b)=>a.address.localeCompare(b.address,'ru')),partial:false};
+    }
+
     async function search(t, ctx) {
       if (!SUPPORTED_SCENARIOS.has(t.scenario)) {
         return { candidates: [], rejected: [], notes: [UNSUPPORTED_MESSAGE], action: null };
@@ -1069,6 +1119,7 @@
           // же кабинета (тот же cr.id, чужой адрес сюда не попадёт).
           const address = scheduleAddress(s.json.payload, cr.id) || (cr.room && cr.room.defaultAddress) || '';
           if (!address) { addressUnknown++; continue; }
+          if (!filters.selectedAddressMatches(address, t.clinicAddresses)) { addressMismatch++; skippedAddresses.add(address); continue; }
           // Фильтр адреса с несколькими ключами («+знамя труда -шишкин», см.
           // filters.addressMatches) — на месте прежнего одиночного includes().
           if (t.addressContains && !filters.addressMatches(address, t.addressContains)) { addressMismatch++; skippedAddresses.add(address); continue; }
@@ -1276,7 +1327,7 @@
       return { ok: true, verified: true, message: 'Готово', newAppointment: verify.found, action: null };
     }
 
-    return { search, act, precheck };
+    return { search, act, precheck, clinics };
   }
 
   const api = { createTargets };
@@ -2266,6 +2317,7 @@
     return {
       init,
       discover: () => discover.list(),
+      clinics: (target) => targets.clinics(target, now()),
       // Запись к врачу без направления: список специальностей и цели визита.
       specialities: () => discover.specialities(),
       specialityPurposes: (option) => discover.purposes(option),
@@ -2382,6 +2434,7 @@
         timeTo: form.timeTo || null,
         addressContains: form.where === 'sameCampus' ? stripCampus(option.address)
           : form.where === 'contains' ? (form.addressContains || null) : null,
+        ...(form.where === 'clinics' ? {clinicAddresses:[...(form.clinicAddresses || [])]} : {}),
         prefer: form.preferUntil ? { until: form.preferUntil, timeTo: form.preferTimeTo || null } : null,
         near: form.nearStart && form.nearEnd ? { start: form.nearStart, end: form.nearEnd } : null,
         // Запас на дорогу между записями — всегда (см. travelOk в core/filters.js):
@@ -2449,6 +2502,7 @@
       else if (t.timeFrom) parts.push(`время после ${t.timeFrom}`);
       else if (t.timeTo) parts.push(`время до ${t.timeTo}`);
       if (Array.isArray(t.windows)) parts.push('условия (или): ' + t.windows.map(w => [w.dateFrom || 'любая дата', w.dateTo || 'без конца', (w.days || []).map(d => ['Вс','Пн','Вт','Ср','Чт','Пт','Сб'][d]).join(' '), w.timeFrom || '00:00', w.timeTo || '23:59'].join(' / ')).join('; '));
+      if (Array.isArray(t.clinicAddresses)) parts.push('поликлиники: ' + t.clinicAddresses.join('; '));
       if (t.addressContains) parts.push(`адрес: ${humanFilter(t.addressContains)}`);
       if (t.doctorContains) parts.push(`врач: ${humanFilter(t.doctorContains)}`);
       if (t.prefer) {
@@ -2640,6 +2694,7 @@
         const tags = filterToTags(t.addressContains);
         Object.assign(f, { where: 'list', addrAny: tags.any, addrNone: tags.none });
       }
+      if (Array.isArray(t.clinicAddresses)) Object.assign(f,{where:'clinics',clinicAddresses:[...t.clinicAddresses]});
       if (t.doctorContains) {
         const tags = filterToTags(t.doctorContains);
         Object.assign(f, { doctor: 'byName', docAny: tags.any, docNone: tags.none });
@@ -3806,13 +3861,45 @@
     const where = form.where === 'contains' ? 'list' : form.where;
     const whereOpts = [
       ...(option.address ? [['sameCampus', 'в этом же здании']] : []),
-      ['any', 'в любой поликлинике'], ['list', 'по выбранным адресам…'],
+      ['any', 'в любой поликлинике'], ['clinics', 'выбрать поликлиники из списка…'], ['list', 'ввести адреса вручную…'],
     ];
-    const whereText = where === 'sameCampus' ? 'в этом же здании' : where === 'list'
+    const loadClinics = async () => {
+      if (option.clinicsLoading) return;
+      option.clinicsLoading = true; option.clinicsError = '';
+      renderStep2(wizard.selected);
+      try {
+        const target = ui.buildTarget(option,ui.normalizeForm(form));
+        const result = await core.clinics(target);
+        option.clinicOptions = result.items;
+        option.clinicsPartial = result.partial;
+      } catch(e) { option.clinicsError = e.message || 'Не удалось загрузить список'; }
+      finally {
+        option.clinicsLoading = false;
+        if (wizard.open && wizard.selected.includes(option) && form.open === 'where') renderStep2(wizard.selected);
+      }
+    };
+    const clinicRows = () => {
+      const known = option.clinicOptions || [];
+      const selected = form.clinicAddresses || [];
+      const all = [...known, ...selected.filter(a=>!known.some(c=>c.address===a)).map(address=>({address,name:''}))];
+      const btn = (label,fn,disabled) => h('button',{type:'button',class:'esh-btn',text:label,onclick:fn,disabled});
+      return [
+        h('p',{class:'esh-note',text:'Выбрано: '+selected.length+'. Список зависит от направления и ответа ЕМИАС.'}),
+        h('div',{class:'esh-btns'},[btn(option.clinicsLoading?'Загрузка…':'Обновить список',loadClinics,option.clinicsLoading),btn('Выбрать все',()=>update({clinicAddresses:all.map(c=>c.address)}),!all.length),btn('Снять все',()=>update({clinicAddresses:[]}),!selected.length)]),
+        ...(option.clinicsError ? [h('p',{class:'esh-warn',text:option.clinicsError})] : []),
+        ...(option.clinicsPartial ? [h('p',{class:'esh-warn',text:'Список неполный: ЕМИАС попросил паузу.'})] : []),
+        ...all.map(c=>h('label',{class:'esh-row'},[
+          h('input',{type:'checkbox',checked:selected.includes(c.address),onchange:e=>update({clinicAddresses:e.target.checked?[...new Set([...(form.clinicAddresses||[]),c.address])]:(form.clinicAddresses||[]).filter(a=>a!==c.address)})}),
+          h('span',{text:c.name?c.name+' — '+c.address:c.address})
+        ])),
+        ...(!all.length && !option.clinicsLoading ? [h('p',{class:'esh-note',text:'Нет полученных адресов. Обновите список или введите адрес вручную.'})] : [])
+      ];
+    };
+    const whereText = where === 'clinics' ? 'поликлиник выбрано: '+(form.clinicAddresses||[]).length : where === 'sameCampus' ? 'в этом же здании' : where === 'list'
       ? 'адрес: ' + joinList(form.addrAny, form.addrNone, 'выберите') : 'в любой поликлинике';
     item('where', null, whereText, ',', whereOpts, where,
-      (v) => update({ where: v, open: v === 'list' ? 'where' : null }),
-      where === 'list' ? [
+      (v) => { update({ where: v, open: v === 'list' || v === 'clinics' ? 'where' : null }); if(v==='clinics' && !option.clinicOptions) loadClinics(); },
+      where === 'clinics' ? clinicRows() : where === 'list' ? [
         tagsField('Подходят', form, 'addrAny', 'addrAnyDraft', 'any', 'например: Знамя труда', update, quiet),
         tagsField('Кроме', form, 'addrNone', 'addrNoneDraft', 'none', 'например: Шишкин лес', update, quiet),
         h('p', { class: 'esh-note', text: 'Хватит части адреса: улицы, посёлка или номера дома.' }),
@@ -3881,6 +3968,7 @@
       if (!form.dateFrom && !form.dateTo && !form.timeFrom && !form.timeTo) return 'укажите даты или время';
       if (form.dateFrom && form.dateTo && form.dateFrom > form.dateTo) return 'дата «с» позже даты «по»';
     }
+    if (form.where === 'clinics' && !(form.clinicAddresses || []).length) return 'выберите хотя бы одну поликлинику';
     const has = (list, draft) => (list || []).length > 0 || !!ui.cleanTag(draft || '');
     if (form.doctor === 'byName' && doctorChoice(option)
       && !has(form.docAny, form.docAnyDraft) && !has(form.docNone, form.docNoneDraft)) return 'укажите фамилию врача';

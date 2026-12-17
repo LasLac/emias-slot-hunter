@@ -1103,13 +1103,45 @@
     const where = form.where === 'contains' ? 'list' : form.where;
     const whereOpts = [
       ...(option.address ? [['sameCampus', 'в этом же здании']] : []),
-      ['any', 'в любой поликлинике'], ['list', 'по выбранным адресам…'],
+      ['any', 'в любой поликлинике'], ['clinics', 'выбрать поликлиники из списка…'], ['list', 'ввести адреса вручную…'],
     ];
-    const whereText = where === 'sameCampus' ? 'в этом же здании' : where === 'list'
+    const loadClinics = async () => {
+      if (option.clinicsLoading) return;
+      option.clinicsLoading = true; option.clinicsError = '';
+      renderStep2(wizard.selected);
+      try {
+        const target = ui.buildTarget(option,ui.normalizeForm(form));
+        const result = await core.clinics(target);
+        option.clinicOptions = result.items;
+        option.clinicsPartial = result.partial;
+      } catch(e) { option.clinicsError = e.message || 'Не удалось загрузить список'; }
+      finally {
+        option.clinicsLoading = false;
+        if (wizard.open && wizard.selected.includes(option) && form.open === 'where') renderStep2(wizard.selected);
+      }
+    };
+    const clinicRows = () => {
+      const known = option.clinicOptions || [];
+      const selected = form.clinicAddresses || [];
+      const all = [...known, ...selected.filter(a=>!known.some(c=>c.address===a)).map(address=>({address,name:''}))];
+      const btn = (label,fn,disabled) => h('button',{type:'button',class:'esh-btn',text:label,onclick:fn,disabled});
+      return [
+        h('p',{class:'esh-note',text:'Выбрано: '+selected.length+'. Список зависит от направления и ответа ЕМИАС.'}),
+        h('div',{class:'esh-btns'},[btn(option.clinicsLoading?'Загрузка…':'Обновить список',loadClinics,option.clinicsLoading),btn('Выбрать все',()=>update({clinicAddresses:all.map(c=>c.address)}),!all.length),btn('Снять все',()=>update({clinicAddresses:[]}),!selected.length)]),
+        ...(option.clinicsError ? [h('p',{class:'esh-warn',text:option.clinicsError})] : []),
+        ...(option.clinicsPartial ? [h('p',{class:'esh-warn',text:'Список неполный: ЕМИАС попросил паузу.'})] : []),
+        ...all.map(c=>h('label',{class:'esh-row'},[
+          h('input',{type:'checkbox',checked:selected.includes(c.address),onchange:e=>update({clinicAddresses:e.target.checked?[...new Set([...(form.clinicAddresses||[]),c.address])]:(form.clinicAddresses||[]).filter(a=>a!==c.address)})}),
+          h('span',{text:c.name?c.name+' — '+c.address:c.address})
+        ])),
+        ...(!all.length && !option.clinicsLoading ? [h('p',{class:'esh-note',text:'Нет полученных адресов. Обновите список или введите адрес вручную.'})] : [])
+      ];
+    };
+    const whereText = where === 'clinics' ? 'поликлиник выбрано: '+(form.clinicAddresses||[]).length : where === 'sameCampus' ? 'в этом же здании' : where === 'list'
       ? 'адрес: ' + joinList(form.addrAny, form.addrNone, 'выберите') : 'в любой поликлинике';
     item('where', null, whereText, ',', whereOpts, where,
-      (v) => update({ where: v, open: v === 'list' ? 'where' : null }),
-      where === 'list' ? [
+      (v) => { update({ where: v, open: v === 'list' || v === 'clinics' ? 'where' : null }); if(v==='clinics' && !option.clinicOptions) loadClinics(); },
+      where === 'clinics' ? clinicRows() : where === 'list' ? [
         tagsField('Подходят', form, 'addrAny', 'addrAnyDraft', 'any', 'например: Знамя труда', update, quiet),
         tagsField('Кроме', form, 'addrNone', 'addrNoneDraft', 'none', 'например: Шишкин лес', update, quiet),
         h('p', { class: 'esh-note', text: 'Хватит части адреса: улицы, посёлка или номера дома.' }),
@@ -1178,6 +1210,7 @@
       if (!form.dateFrom && !form.dateTo && !form.timeFrom && !form.timeTo) return 'укажите даты или время';
       if (form.dateFrom && form.dateTo && form.dateFrom > form.dateTo) return 'дата «с» позже даты «по»';
     }
+    if (form.where === 'clinics' && !(form.clinicAddresses || []).length) return 'выберите хотя бы одну поликлинику';
     const has = (list, draft) => (list || []).length > 0 || !!ui.cleanTag(draft || '');
     if (form.doctor === 'byName' && doctorChoice(option)
       && !has(form.docAny, form.docAnyDraft) && !has(form.docNone, form.docNoneDraft)) return 'укажите фамилию врача';

@@ -65,6 +65,13 @@
     return f.any.some((kw) => a.includes(kw));
   }
 
+  function selectedAddressMatches(address, selected) {
+    if (!Array.isArray(selected)) return true;
+    const norm = a => String(a || '').replace(/\s+/g,' ').trim().toLowerCase().replace(/ё/g,'е');
+    const key = norm(address);
+    return !!key && selected.some(a => norm(a) === key);
+  }
+
   function createFilters(util) {
     const { toMs, slotHHMM, distTo, campus } = util;
 
@@ -147,10 +154,10 @@
         if (t.timeFrom && hhmm < t.timeFrom) return false;
         if (t.timeTo && hhmm > t.timeTo) return false;
       }
-      if (t.addressContains) {
+      if (t.addressContains || Array.isArray(t.clinicAddresses)) {
         const selfId = t.selfId != null ? t.selfId : (t.source && t.source.appointmentId);
         const self = (appointments || []).find((a) => String(a.id) === String(selfId));
-        if (!self || !addressMatches(self.lpuAddress, t.addressContains)) return false;
+        if (!self || !addressMatches(self.lpuAddress, t.addressContains) || !selectedAddressMatches(self.lpuAddress, t.clinicAddresses)) return false;
       }
       return true;
     }
@@ -232,7 +239,7 @@
     // parseAddressFilter/addressMatches отдаем и здесь: коллеги берут соседей
     // через фабрики (createTargets({ filters })), и targets.search() зовёт
     // именно filters.addressMatches.
-    return { pickSlots, travelOk, slotComparator, addressMatches, effectiveTarget };
+    return { pickSlots, travelOk, slotComparator, addressMatches, selectedAddressMatches, effectiveTarget };
   }
 
   const api = { createFilters, parseAddressFilter, addressMatches };

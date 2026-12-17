@@ -375,3 +375,14 @@ test('несколько условий сохраняются при повто
   assert.deepEqual(state.formFromTarget(target,option,{}).windows,windows);
   assert.equal(state.formFromTarget(target,option,{}).whenPreset,'windows');
 });
+
+test('выбранные поликлиники сохраняются и восстанавливаются',()=>{
+  const state=require('../userscript/ui-state.js').createUiState();
+  const option={id:'lab',scenario:'bookLab',title:'Анализ',source:{}};
+  const clinicAddresses=['улица А, д. 1','улица Б, д. 2'];
+  const t=state.buildTarget(option,state.normalizeForm({whenPreset:'asap',where:'clinics',clinicAddresses}));
+  assert.deepEqual(t.clinicAddresses,clinicAddresses);
+  assert.equal(t.addressContains,null);
+  assert.equal(state.formFromTarget(t,option,{}).where,'clinics');
+  assert.deepEqual(state.formFromTarget(t,option,{}).clinicAddresses,clinicAddresses);
+});

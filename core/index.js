@@ -335,6 +335,7 @@
     return {
       init,
       discover: () => discover.list(),
+      clinics: (target) => targets.clinics(target, now()),
       // Запись к врачу без направления: список специальностей и цели визита.
       specialities: () => discover.specialities(),
       specialityPurposes: (option) => discover.purposes(option),

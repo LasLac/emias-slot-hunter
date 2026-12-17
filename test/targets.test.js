@@ -688,3 +688,18 @@ test('несколько условий: выходные или выбранн�
   assert.deepEqual(r.candidates.map(c=>c.slot.startTime),['2026-09-25T10:00:00+03:00','2026-09-26T09:00:00+03:00','2026-09-27T09:00:00+03:00']);
   assert.equal(api.calls[0].body.assignment.period.dateTo,'2026-09-27');
 });
+
+test('каталог включает адреса без талонов, а выбранные адреса сравниваются точно', async () => {
+  const catalogue=JSON.parse(JSON.stringify(doctorsLi));
+  catalogue.payload.doctorsInfo.push({lpuShortName:'Другой филиал',defaultAddress:'улица Тестовая, д. 20',notAvailableResources:[]});
+  catalogue.payload.doctorsInfo[0].availableResources[0].complexResource[0].room={defaultAddress:'улица Тестовая, д. 2'};
+  const api=fakeApi([['getDoctorsInfoForLI',{ok:true,json:catalogue}],['getAvailableResourceScheduleInfo',{ok:true,json:schedule}]]);
+  const t=createTargets({api,filters,util});
+  const result=await t.clinics(labTarget,NOW);
+  assert.equal(result.items.length,2);
+  assert.ok(result.items.some(c=>c.address==='улица Тестовая, д. 20'));
+  const r=await t.search({...labTarget,addressContains:null,clinicAddresses:['улица Тестовая, д. 20']},{now:NOW,appointments:[]});
+  assert.equal(r.candidates.length,0);
+  const ok=await t.search({...labTarget,addressContains:null,clinicAddresses:['улица Тестовая, д. 2']},{now:NOW,appointments:[]});
+  assert.equal(ok.candidates.length,2);
+});
