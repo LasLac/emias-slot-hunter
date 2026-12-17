@@ -68,7 +68,21 @@
   function createFilters(util) {
     const { toMs, slotHHMM, distTo, campus } = util;
 
+    function matchesWindows(t, iso) {
+      if (!Array.isArray(t.windows)) return true;
+      const day = util.mskDate(new Date(toMs(iso)));
+      const weekday = new Date(day + 'T12:00:00Z').getUTCDay();
+      const time = slotHHMM(iso);
+      return t.windows.some(w => {
+        if (w.dateFrom && day < w.dateFrom || w.dateTo && day > w.dateTo) return false;
+        if (!Array.isArray(w.days) || !w.days.includes(weekday)) return false;
+        if (w.timeFrom && w.timeTo && w.timeFrom > w.timeTo) return time >= w.timeFrom || time <= w.timeTo;
+        return (!w.timeFrom || time >= w.timeFrom) && (!w.timeTo || time <= w.timeTo);
+      });
+    }
+
     function slotComparator(t) {
+      if (Array.isArray(t.windows)) return (a, b) => toMs(a.startTime) - toMs(b.startTime);
       if (t.near) {
         // Сортируем по близости к желаемому интервалу near (0 = пересекается с ним).
         return (a, b) => distTo(t.near, toMs(a.startTime), toMs(a.endTime)) - distTo(t.near, toMs(b.startTime), toMs(b.endTime));
@@ -121,7 +135,7 @@
     // искать ещё раньше» охотник гонял запись по кругу внутри дня: 9:36 →
     // 8:00 (ближе к текущей) → 9:36 (теперь ближе она) → …
     function currentInWindow(t, appointments) {
-      if (!t.current) return false;
+      if (!t.current || !matchesWindows(t, t.current)) return false;
       const day = String(t.current).slice(0, 10);
       if (t.onlyDay && day !== t.onlyDay) return false;
       if (t.dateFrom && day < t.dateFrom) return false;
@@ -151,7 +165,7 @@
     function effectiveTarget(t, appointments) {
       if (!t.anyTime || !t.current || t.near || !t.keepImproving || t.onlyIfConflict) return t;
       // Окно задают дни (мастер ставит anyTime только с днём или датами).
-      if (!t.onlyDay && !t.dateFrom && !t.dateTo) return t;
+      if (!t.onlyDay && !t.dateFrom && !t.dateTo && !Array.isArray(t.windows)) return t;
       return currentInWindow(t, appointments) ? { ...t, anyTime: false } : t;
     }
 
@@ -184,6 +198,8 @@
 
       for (const slot of slots) {
         const s = toMs(slot.startTime);
+        if (!matchesWindows(t, slot.startTime)) { reject(slot, 'вне выбранных условий'); continue; }
+        if (Array.isArray(t.windows) && t.deadline && util.mskDate(new Date(s)) > t.deadline) { reject(slot, 'после срока направления'); continue; }
         const day = slot.startTime.slice(0, 10);
         if (s - now < t.minLeadMs) { reject(slot, `слишком скоро (меньше ${Math.round(t.minLeadMs / 3600000)} ч)`); continue; }
         if (t.onlyDay && day !== t.onlyDay) { reject(slot, 'другой день'); continue; }

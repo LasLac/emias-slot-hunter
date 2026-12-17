@@ -89,7 +89,13 @@
       const dateFrom = !isLab && t.dateFrom && t.dateFrom > today ? t.dateFrom : today;
       const explicitLast = t.onlyDay || (t.current && !t.anyTime ? t.current.slice(0, 10) : t.dateTo) || t.dateTo;
       const defaultHorizon = () => util.mskDate(new Date(now + 30 * 24 * 3600000));
-      const last = explicitLast || t.deadline || defaultHorizon();
+      let last = explicitLast || t.deadline || defaultHorizon();
+      if (Array.isArray(t.windows) && t.windows.length) {
+        const ends = t.windows.map(w => w.dateTo || t.deadline || defaultHorizon()).sort();
+        last = ends[ends.length - 1];
+        if (t.deadline && last > t.deadline) last = t.deadline;
+        if (t.current && !t.anyTime && last > t.current.slice(0, 10)) last = t.current.slice(0, 10);
+      }
       return { dateFrom, dateTo: last < dateFrom ? dateFrom : last };
     };
 

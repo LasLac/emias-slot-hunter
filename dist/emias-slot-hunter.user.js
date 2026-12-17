@@ -174,7 +174,21 @@
   function createFilters(util) {
     const { toMs, slotHHMM, distTo, campus } = util;
 
+    function matchesWindows(t, iso) {
+      if (!Array.isArray(t.windows)) return true;
+      const day = util.mskDate(new Date(toMs(iso)));
+      const weekday = new Date(day + 'T12:00:00Z').getUTCDay();
+      const time = slotHHMM(iso);
+      return t.windows.some(w => {
+        if (w.dateFrom && day < w.dateFrom || w.dateTo && day > w.dateTo) return false;
+        if (!Array.isArray(w.days) || !w.days.includes(weekday)) return false;
+        if (w.timeFrom && w.timeTo && w.timeFrom > w.timeTo) return time >= w.timeFrom || time <= w.timeTo;
+        return (!w.timeFrom || time >= w.timeFrom) && (!w.timeTo || time <= w.timeTo);
+      });
+    }
+
     function slotComparator(t) {
+      if (Array.isArray(t.windows)) return (a, b) => toMs(a.startTime) - toMs(b.startTime);
       if (t.near) {
         // Сортируем по близости к желаемому интервалу near (0 = пересекается с ним).
         return (a, b) => distTo(t.near, toMs(a.startTime), toMs(a.endTime)) - distTo(t.near, toMs(b.startTime), toMs(b.endTime));
@@ -227,7 +241,7 @@
     // искать ещё раньше» охотник гонял запись по кругу внутри дня: 9:36 →
     // 8:00 (ближе к текущей) → 9:36 (теперь ближе она) → …
     function currentInWindow(t, appointments) {
-      if (!t.current) return false;
+      if (!t.current || !matchesWindows(t, t.current)) return false;
       const day = String(t.current).slice(0, 10);
       if (t.onlyDay && day !== t.onlyDay) return false;
       if (t.dateFrom && day < t.dateFrom) return false;
@@ -257,7 +271,7 @@
     function effectiveTarget(t, appointments) {
       if (!t.anyTime || !t.current || t.near || !t.keepImproving || t.onlyIfConflict) return t;
       // Окно задают дни (мастер ставит anyTime только с днём или датами).
-      if (!t.onlyDay && !t.dateFrom && !t.dateTo) return t;
+      if (!t.onlyDay && !t.dateFrom && !t.dateTo && !Array.isArray(t.windows)) return t;
       return currentInWindow(t, appointments) ? { ...t, anyTime: false } : t;
     }
 
@@ -290,6 +304,8 @@
 
       for (const slot of slots) {
         const s = toMs(slot.startTime);
+        if (!matchesWindows(t, slot.startTime)) { reject(slot, 'вне выбранных условий'); continue; }
+        if (Array.isArray(t.windows) && t.deadline && util.mskDate(new Date(s)) > t.deadline) { reject(slot, 'после срока направления'); continue; }
         const day = slot.startTime.slice(0, 10);
         if (s - now < t.minLeadMs) { reject(slot, `слишком скоро (меньше ${Math.round(t.minLeadMs / 3600000)} ч)`); continue; }
         if (t.onlyDay && day !== t.onlyDay) { reject(slot, 'другой день'); continue; }
@@ -822,7 +838,13 @@
       const dateFrom = !isLab && t.dateFrom && t.dateFrom > today ? t.dateFrom : today;
       const explicitLast = t.onlyDay || (t.current && !t.anyTime ? t.current.slice(0, 10) : t.dateTo) || t.dateTo;
       const defaultHorizon = () => util.mskDate(new Date(now + 30 * 24 * 3600000));
-      const last = explicitLast || t.deadline || defaultHorizon();
+      let last = explicitLast || t.deadline || defaultHorizon();
+      if (Array.isArray(t.windows) && t.windows.length) {
+        const ends = t.windows.map(w => w.dateTo || t.deadline || defaultHorizon()).sort();
+        last = ends[ends.length - 1];
+        if (t.deadline && last > t.deadline) last = t.deadline;
+        if (t.current && !t.anyTime && last > t.current.slice(0, 10)) last = t.current.slice(0, 10);
+      }
       return { dateFrom, dateTo: last < dateFrom ? dateFrom : last };
     };
 
@@ -2332,6 +2354,12 @@
         anyTime = !!option.current && !!(form.dateFrom || form.dateTo);
       }
 
+      const windows = form.when === 'windows' ? (form.windows || []).map(w => ({
+        dateFrom: w.dateFrom || null, dateTo: w.dateTo || null,
+        timeFrom: w.timeFrom || null, timeTo: w.timeTo || null,
+        days: [...(w.days || [])],
+      })) : null;
+      if (windows) anyTime = !!option.current && windows.some(w => w.dateFrom || w.dateTo);
       const deadline = option.deadline || null;
       // Искать за пределами срока действия направления бессмысленно — если человек
       // задал dateTo позже deadline (или deadline вообще не знал), обрезаем по deadline.
@@ -2349,6 +2377,7 @@
         dateFrom: (useDates && form.dateFrom) || null,
         dateTo,
         deadline,
+        ...(windows ? { windows } : {}),
         timeFrom: form.timeFrom || null,
         timeTo: form.timeTo || null,
         addressContains: form.where === 'sameCampus' ? stripCampus(option.address)
@@ -2419,6 +2448,7 @@
       else if (t.timeFrom && t.timeTo) parts.push(`время с ${t.timeFrom} до ${t.timeTo}`);
       else if (t.timeFrom) parts.push(`время после ${t.timeFrom}`);
       else if (t.timeTo) parts.push(`время до ${t.timeTo}`);
+      if (Array.isArray(t.windows)) parts.push('условия (или): ' + t.windows.map(w => [w.dateFrom || 'любая дата', w.dateTo || 'без конца', (w.days || []).map(d => ['Вс','Пн','Вт','Ср','Чт','Пт','Сб'][d]).join(' '), w.timeFrom || '00:00', w.timeTo || '23:59'].join(' / ')).join('; '));
       if (t.addressContains) parts.push(`адрес: ${humanFilter(t.addressContains)}`);
       if (t.doctorContains) parts.push(`врач: ${humanFilter(t.doctorContains)}`);
       if (t.prefer) {
@@ -2603,6 +2633,7 @@
       else if (tf || tt) Object.assign(f, { whenPreset: 'custom', dateFrom: '', dateTo: '', timeFrom: tf, timeTo: tt });
       else f.whenPreset = 'asap';
 
+      if (Array.isArray(t.windows)) Object.assign(f, { whenPreset: 'windows', windows: t.windows.map(w => ({ ...w, days: [...w.days] })) });
       if (!t.addressContains) f.where = 'any';
       else if (option && option.address && t.addressContains === stripCampus(option.address)) f.where = 'sameCampus';
       else {
@@ -2639,6 +2670,7 @@
         else if (f.whenPreset === 'evening') timeOnly('18:00', '');
         else if (f.whenPreset === 'work') timeOnly('18:00', '09:00');
         else if (f.whenPreset === 'custom') f.when = 'range';
+        else if (f.whenPreset === 'windows') f.when = 'windows';
       }
       if (f.where === 'list') {
         f.where = 'contains';
@@ -2963,9 +2995,15 @@
       .esh-badge.k-paused { background: #6b7a90; }
       .esh-badge.k-needLogin, .esh-badge.k-needIdentity, .esh-badge.k-sessionLost, .esh-badge.k-stale, .esh-badge.k-resumeError, .esh-badge.k-needDryRun { background: #d64545; }
       .esh-sub { display: block; font-size: 11px; opacity: .85; font-weight: normal; }
-      .esh-card { width: 320px; max-width: calc(100vw - 32px); box-sizing: border-box; max-height: 70vh; overflow: auto; background: #fff; color: #222; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,.3); padding: 14px; }
+      .esh-card { width: 460px; max-width: calc(100vw - 32px); box-sizing: border-box; max-height: 78vh; max-height: calc(100dvh - 100px); overflow-y: auto; overflow-x: hidden; overflow-wrap: anywhere; overscroll-behavior: contain; background: #fff; color: #222; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,.3); padding: 14px; }
       /* На компьютере мастер шире и выше: шаг 2 с несколькими целями иначе превращается в длинную ленту. */
-      @media (min-width: 900px) { .esh-card { width: 380px; max-height: 82vh; padding: 16px; } }
+      @media (min-width: 900px) { .esh-card { width: 680px; max-height: 82vh; max-height: calc(100dvh - 100px); padding: 20px; } }
+      .esh-card * { min-width: 0; overflow-wrap: anywhere; }
+      .esh-card button { white-space: normal; max-width: 100%; }
+      .esh-card .esh-window { border: 1px solid #d5dce5; border-radius: 8px; padding: 10px; margin: 8px 0; }
+      .esh-card .esh-days { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+      .esh-card .esh-days label { display: flex; align-items: center; gap: 3px; }
+      @media (max-width: 480px) { .esh-card .esh-range { flex-wrap: wrap; } .esh-card .esh-range input { flex-basis: 35%; } }
       .esh-card h3 { margin: 0 0 12px; font-size: 16px; }
       .esh-card p { margin: 4px 0; font-size: 13px; line-height: 1.4; }
       .esh-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; line-height: 1.3; }
@@ -3631,6 +3669,7 @@
     evening: 'вечером, после 18:00',
     work: 'до 9:00 или после 18:00',
     custom: 'в выбранные даты и время',
+    windows: 'несколько условий: даты, дни недели и время',
   };
 
   // Теги: «Добавить» или Enter добавляет вариант, × убирает. Набранный, но не
@@ -3723,14 +3762,41 @@
       ['asap', option.current ? 'раньше, чем сейчас' : 'как можно раньше'],
       ...(option.current ? [['sameDay', WHEN_PRESETS.sameDay]] : []),
       ['morning', 'только утром, до 12:00'], ['evening', 'только вечером, после 18:00'],
-      ['work', 'до или после работы'], ['custom', 'в выбранные даты и время…'],
+      ['work', 'до или после работы'], ['custom', 'в выбранные даты и время…'], ['windows', WHEN_PRESETS.windows],
     ];
     const input = (type, key) => h('input', { type, value: form[key] || '', onchange: (e) => quiet({ [key]: e.target.value }) });
     const range = (label, from, to, toWord) => h('div', { class: 'esh-range' }, [h('span', { text: label }), from, h('span', { text: toWord }), to]);
-    const whenText = preset === 'custom' ? customWhenText(form) : preset === 'asap' && option.current ? 'раньше, чем сейчас' : WHEN_PRESETS[preset];
+    const blankWindow = () => ({ dateFrom: '', dateTo: '', timeFrom: '', timeTo: '', days: [1,2,3,4,5,6,0] });
+    const windowRows = () => {
+      const rows = form.windows || [];
+      return [
+        ...rows.map((w, i) => {
+          const patch = (change, redraw = false) => (redraw ? update : quiet)({ windows: (form.windows || []).map((r,j) => j === i ? { ...r, ...change } : r) });
+          const field = (type,key) => h('input', { type, value: w[key] || '', onchange: e => patch({ [key]: e.target.value }) });
+          const btn = (label, fn) => h('button', { type: 'button', class: 'esh-btn', text: label, onclick: fn });
+          return h('div', { class: 'esh-window' }, [
+            h('div', { class: 'esh-row' }, [h('strong', { text: 'Условие ' + (i+1) }), btn('Удалить', () => update({ windows: rows.filter((_,j) => j !== i) }))]),
+            range('даты с', field('date','dateFrom'), field('date','dateTo'), 'по'),
+            h('div', { class: 'esh-days' }, [
+              btn('Все дни', () => patch({days:[1,2,3,4,5,6,0]},true)),
+              btn('Будни', () => patch({days:[1,2,3,4,5]},true)),
+              btn('Выходные', () => patch({days:[6,0]},true)),
+            ]),
+            h('div', { class: 'esh-days' }, [1,2,3,4,5,6,0].map(d => h('label', {}, [
+              h('input', { type:'checkbox', checked:w.days.includes(d), onchange:e => patch({days:e.target.checked ? [...new Set([...(form.windows[i].days),d])] : form.windows[i].days.filter(x=>x!==d)}) }),
+              ['Вс','Пн','Вт','Ср','Чт','Пт','Сб'][d],
+            ]))),
+            range('время с', field('time','timeFrom'), field('time','timeTo'), 'до'),
+          ]);
+        }),
+        h('button', {type:'button', class:'esh-btn', text:'+ Добавить условие', onclick:()=>update({windows:[...(form.windows||[]),blankWindow()]})}),
+        h('p', {class:'esh-note',text:'Подходит любое из условий. Пустое время — весь день; пустые даты — без ограничения. Будни Пн–Пт, выходные Сб–Вс.'}),
+      ];
+    };
+    const whenText = preset === 'windows' ? 'условий: ' + (form.windows || []).length : preset === 'custom' ? customWhenText(form) : preset === 'asap' && option.current ? 'раньше, чем сейчас' : WHEN_PRESETS[preset];
     item('when', null, whenText, ',', whenOpts, preset,
-      (v) => update({ whenPreset: v, open: v === 'custom' ? 'when' : null }),
-      preset === 'custom' ? [
+      (v) => update({ whenPreset: v, open: v === 'custom' || v === 'windows' ? 'when' : null, ...(v === 'windows' && !(form.windows || []).length ? {windows:[blankWindow()]} : {}) }),
+      preset === 'windows' ? windowRows() : preset === 'custom' ? [
         range('даты с', input('date', 'dateFrom'), input('date', 'dateTo'), 'по'),
         range('время с', input('time', 'timeFrom'), input('time', 'timeTo'), 'до'),
         h('p', { class: 'esh-note', text: 'Можно указать только даты, только время или и то и другое. Для одного дня поставьте одну и ту же дату в оба поля.' + (option.current ? ' С датами перенесу в эти дни, даже если они позже текущей записи.' : '') }),
@@ -3804,6 +3870,13 @@
 
   function stepTwoError(option, form) {
     if (option.scenario === 'bookSpeciality' && option.purposesError) return option.purposesError;
+    if (form.whenPreset === 'windows') {
+      if (!(form.windows || []).length) return 'добавьте хотя бы одно условие';
+      for (const w of form.windows) {
+        if (!w.days || !w.days.length) return 'выберите дни недели в каждом условии';
+        if (w.dateFrom && w.dateTo && w.dateFrom > w.dateTo) return 'дата «с» позже даты «по»';
+      }
+    }
     if (form.whenPreset === 'custom' || (!form.whenPreset && form.when === 'range')) {
       if (!form.dateFrom && !form.dateTo && !form.timeFrom && !form.timeTo) return 'укажите даты или время';
       if (form.dateFrom && form.dateTo && form.dateFrom > form.dateTo) return 'дата «с» позже даты «по»';

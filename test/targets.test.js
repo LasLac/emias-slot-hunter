@@ -673,3 +673,18 @@ test('лаборатория: запрос начинается сегодня, 
     assert.equal(target.dateFrom, '2026-09-25');
   }
 });
+
+test('несколько условий: выходные или выбранная дата и время, ближайший слот', async () => {
+  const extended = JSON.parse(JSON.stringify(schedule));
+  for (const day of ['2026-09-25','2026-09-26','2026-09-27']) {
+    extended.payload.scheduleOfDay.push(JSON.parse(JSON.stringify(extended.payload.scheduleOfDay[0]).replaceAll('2026-09-24',day)));
+  }
+  const api = fakeApi([['getDoctorsInfoForLI',{ok:true,json:doctorsLi}],['getAvailableResourceScheduleInfo',{ok:true,json:extended}]]);
+  const target = {...labTarget,dateTo:null,windows:[
+    {dateFrom:'2026-09-25',dateTo:'2026-09-25',days:[5],timeFrom:'10:00',timeTo:'10:00'},
+    {dateFrom:'2026-09-26',dateTo:'2026-09-27',days:[6,0],timeTo:'09:00'}
+  ]};
+  const r = await createTargets({api,filters,util}).search(target,{now:NOW,appointments:[]});
+  assert.deepEqual(r.candidates.map(c=>c.slot.startTime),['2026-09-25T10:00:00+03:00','2026-09-26T09:00:00+03:00','2026-09-27T09:00:00+03:00']);
+  assert.equal(api.calls[0].body.assignment.period.dateTo,'2026-09-27');
+});

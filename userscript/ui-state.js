@@ -48,6 +48,12 @@
         anyTime = !!option.current && !!(form.dateFrom || form.dateTo);
       }
 
+      const windows = form.when === 'windows' ? (form.windows || []).map(w => ({
+        dateFrom: w.dateFrom || null, dateTo: w.dateTo || null,
+        timeFrom: w.timeFrom || null, timeTo: w.timeTo || null,
+        days: [...(w.days || [])],
+      })) : null;
+      if (windows) anyTime = !!option.current && windows.some(w => w.dateFrom || w.dateTo);
       const deadline = option.deadline || null;
       // Искать за пределами срока действия направления бессмысленно — если человек
       // задал dateTo позже deadline (или deadline вообще не знал), обрезаем по deadline.
@@ -65,6 +71,7 @@
         dateFrom: (useDates && form.dateFrom) || null,
         dateTo,
         deadline,
+        ...(windows ? { windows } : {}),
         timeFrom: form.timeFrom || null,
         timeTo: form.timeTo || null,
         addressContains: form.where === 'sameCampus' ? stripCampus(option.address)
@@ -135,6 +142,7 @@
       else if (t.timeFrom && t.timeTo) parts.push(`время с ${t.timeFrom} до ${t.timeTo}`);
       else if (t.timeFrom) parts.push(`время после ${t.timeFrom}`);
       else if (t.timeTo) parts.push(`время до ${t.timeTo}`);
+      if (Array.isArray(t.windows)) parts.push('условия (или): ' + t.windows.map(w => [w.dateFrom || 'любая дата', w.dateTo || 'без конца', (w.days || []).map(d => ['Вс','Пн','Вт','Ср','Чт','Пт','Сб'][d]).join(' '), w.timeFrom || '00:00', w.timeTo || '23:59'].join(' / ')).join('; '));
       if (t.addressContains) parts.push(`адрес: ${humanFilter(t.addressContains)}`);
       if (t.doctorContains) parts.push(`врач: ${humanFilter(t.doctorContains)}`);
       if (t.prefer) {
@@ -319,6 +327,7 @@
       else if (tf || tt) Object.assign(f, { whenPreset: 'custom', dateFrom: '', dateTo: '', timeFrom: tf, timeTo: tt });
       else f.whenPreset = 'asap';
 
+      if (Array.isArray(t.windows)) Object.assign(f, { whenPreset: 'windows', windows: t.windows.map(w => ({ ...w, days: [...w.days] })) });
       if (!t.addressContains) f.where = 'any';
       else if (option && option.address && t.addressContains === stripCampus(option.address)) f.where = 'sameCampus';
       else {
@@ -355,6 +364,7 @@
         else if (f.whenPreset === 'evening') timeOnly('18:00', '');
         else if (f.whenPreset === 'work') timeOnly('18:00', '09:00');
         else if (f.whenPreset === 'custom') f.when = 'range';
+        else if (f.whenPreset === 'windows') f.when = 'windows';
       }
       if (f.where === 'list') {
         f.where = 'contains';

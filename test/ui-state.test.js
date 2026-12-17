@@ -365,3 +365,13 @@ test('formFromTarget: условия из готовой цели собираю
     assert.deepEqual(back, t, JSON.stringify(patch));
   }
 });
+
+test('несколько условий сохраняются при повторном открытии формы', () => {
+  const state = require('../userscript/ui-state.js').createUiState();
+  const option = {id:'lab',scenario:'bookLab',title:'Анализ',source:{}};
+  const windows = [{dateFrom:'2026-12-19',dateTo:'2026-12-20',days:[6,0],timeFrom:'08:00',timeTo:'12:00'}];
+  const target = state.buildTarget(option,state.normalizeForm({whenPreset:'windows',windows,where:'any'}));
+  assert.deepEqual(target.windows,windows);
+  assert.deepEqual(state.formFromTarget(target,option,{}).windows,windows);
+  assert.equal(state.formFromTarget(target,option,{}).whenPreset,'windows');
+});

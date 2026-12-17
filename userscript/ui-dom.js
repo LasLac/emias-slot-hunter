@@ -292,9 +292,15 @@
       .esh-badge.k-paused { background: #6b7a90; }
       .esh-badge.k-needLogin, .esh-badge.k-needIdentity, .esh-badge.k-sessionLost, .esh-badge.k-stale, .esh-badge.k-resumeError, .esh-badge.k-needDryRun { background: #d64545; }
       .esh-sub { display: block; font-size: 11px; opacity: .85; font-weight: normal; }
-      .esh-card { width: 320px; max-width: calc(100vw - 32px); box-sizing: border-box; max-height: 70vh; overflow: auto; background: #fff; color: #222; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,.3); padding: 14px; }
+      .esh-card { width: 460px; max-width: calc(100vw - 32px); box-sizing: border-box; max-height: 78vh; max-height: calc(100dvh - 100px); overflow-y: auto; overflow-x: hidden; overflow-wrap: anywhere; overscroll-behavior: contain; background: #fff; color: #222; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,.3); padding: 14px; }
       /* На компьютере мастер шире и выше: шаг 2 с несколькими целями иначе превращается в длинную ленту. */
-      @media (min-width: 900px) { .esh-card { width: 380px; max-height: 82vh; padding: 16px; } }
+      @media (min-width: 900px) { .esh-card { width: 680px; max-height: 82vh; max-height: calc(100dvh - 100px); padding: 20px; } }
+      .esh-card * { min-width: 0; overflow-wrap: anywhere; }
+      .esh-card button { white-space: normal; max-width: 100%; }
+      .esh-card .esh-window { border: 1px solid #d5dce5; border-radius: 8px; padding: 10px; margin: 8px 0; }
+      .esh-card .esh-days { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+      .esh-card .esh-days label { display: flex; align-items: center; gap: 3px; }
+      @media (max-width: 480px) { .esh-card .esh-range { flex-wrap: wrap; } .esh-card .esh-range input { flex-basis: 35%; } }
       .esh-card h3 { margin: 0 0 12px; font-size: 16px; }
       .esh-card p { margin: 4px 0; font-size: 13px; line-height: 1.4; }
       .esh-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; line-height: 1.3; }
@@ -960,6 +966,7 @@
     evening: 'вечером, после 18:00',
     work: 'до 9:00 или после 18:00',
     custom: 'в выбранные даты и время',
+    windows: 'несколько условий: даты, дни недели и время',
   };
 
   // Теги: «Добавить» или Enter добавляет вариант, × убирает. Набранный, но не
@@ -1052,14 +1059,41 @@
       ['asap', option.current ? 'раньше, чем сейчас' : 'как можно раньше'],
       ...(option.current ? [['sameDay', WHEN_PRESETS.sameDay]] : []),
       ['morning', 'только утром, до 12:00'], ['evening', 'только вечером, после 18:00'],
-      ['work', 'до или после работы'], ['custom', 'в выбранные даты и время…'],
+      ['work', 'до или после работы'], ['custom', 'в выбранные даты и время…'], ['windows', WHEN_PRESETS.windows],
     ];
     const input = (type, key) => h('input', { type, value: form[key] || '', onchange: (e) => quiet({ [key]: e.target.value }) });
     const range = (label, from, to, toWord) => h('div', { class: 'esh-range' }, [h('span', { text: label }), from, h('span', { text: toWord }), to]);
-    const whenText = preset === 'custom' ? customWhenText(form) : preset === 'asap' && option.current ? 'раньше, чем сейчас' : WHEN_PRESETS[preset];
+    const blankWindow = () => ({ dateFrom: '', dateTo: '', timeFrom: '', timeTo: '', days: [1,2,3,4,5,6,0] });
+    const windowRows = () => {
+      const rows = form.windows || [];
+      return [
+        ...rows.map((w, i) => {
+          const patch = (change, redraw = false) => (redraw ? update : quiet)({ windows: (form.windows || []).map((r,j) => j === i ? { ...r, ...change } : r) });
+          const field = (type,key) => h('input', { type, value: w[key] || '', onchange: e => patch({ [key]: e.target.value }) });
+          const btn = (label, fn) => h('button', { type: 'button', class: 'esh-btn', text: label, onclick: fn });
+          return h('div', { class: 'esh-window' }, [
+            h('div', { class: 'esh-row' }, [h('strong', { text: 'Условие ' + (i+1) }), btn('Удалить', () => update({ windows: rows.filter((_,j) => j !== i) }))]),
+            range('даты с', field('date','dateFrom'), field('date','dateTo'), 'по'),
+            h('div', { class: 'esh-days' }, [
+              btn('Все дни', () => patch({days:[1,2,3,4,5,6,0]},true)),
+              btn('Будни', () => patch({days:[1,2,3,4,5]},true)),
+              btn('Выходные', () => patch({days:[6,0]},true)),
+            ]),
+            h('div', { class: 'esh-days' }, [1,2,3,4,5,6,0].map(d => h('label', {}, [
+              h('input', { type:'checkbox', checked:w.days.includes(d), onchange:e => patch({days:e.target.checked ? [...new Set([...(form.windows[i].days),d])] : form.windows[i].days.filter(x=>x!==d)}) }),
+              ['Вс','Пн','Вт','Ср','Чт','Пт','Сб'][d],
+            ]))),
+            range('время с', field('time','timeFrom'), field('time','timeTo'), 'до'),
+          ]);
+        }),
+        h('button', {type:'button', class:'esh-btn', text:'+ Добавить условие', onclick:()=>update({windows:[...(form.windows||[]),blankWindow()]})}),
+        h('p', {class:'esh-note',text:'Подходит любое из условий. Пустое время — весь день; пустые даты — без ограничения. Будни Пн–Пт, выходные Сб–Вс.'}),
+      ];
+    };
+    const whenText = preset === 'windows' ? 'условий: ' + (form.windows || []).length : preset === 'custom' ? customWhenText(form) : preset === 'asap' && option.current ? 'раньше, чем сейчас' : WHEN_PRESETS[preset];
     item('when', null, whenText, ',', whenOpts, preset,
-      (v) => update({ whenPreset: v, open: v === 'custom' ? 'when' : null }),
-      preset === 'custom' ? [
+      (v) => update({ whenPreset: v, open: v === 'custom' || v === 'windows' ? 'when' : null, ...(v === 'windows' && !(form.windows || []).length ? {windows:[blankWindow()]} : {}) }),
+      preset === 'windows' ? windowRows() : preset === 'custom' ? [
         range('даты с', input('date', 'dateFrom'), input('date', 'dateTo'), 'по'),
         range('время с', input('time', 'timeFrom'), input('time', 'timeTo'), 'до'),
         h('p', { class: 'esh-note', text: 'Можно указать только даты, только время или и то и другое. Для одного дня поставьте одну и ту же дату в оба поля.' + (option.current ? ' С датами перенесу в эти дни, даже если они позже текущей записи.' : '') }),
@@ -1133,6 +1167,13 @@
 
   function stepTwoError(option, form) {
     if (option.scenario === 'bookSpeciality' && option.purposesError) return option.purposesError;
+    if (form.whenPreset === 'windows') {
+      if (!(form.windows || []).length) return 'добавьте хотя бы одно условие';
+      for (const w of form.windows) {
+        if (!w.days || !w.days.length) return 'выберите дни недели в каждом условии';
+        if (w.dateFrom && w.dateTo && w.dateFrom > w.dateTo) return 'дата «с» позже даты «по»';
+      }
+    }
     if (form.whenPreset === 'custom' || (!form.whenPreset && form.when === 'range')) {
       if (!form.dateFrom && !form.dateTo && !form.timeFrom && !form.timeTo) return 'укажите даты или время';
       if (form.dateFrom && form.dateTo && form.dateFrom > form.dateTo) return 'дата «с» позже даты «по»';
