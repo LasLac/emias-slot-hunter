@@ -647,3 +647,29 @@ test('холостой прогон: адрес в списке врачей ч�
 test('адрес с двойным или неразрывным пробелом подходит под фильтр', () => {
   assert.ok(filters.addressMatches('улица  Тестовая,\u00a0д. 3, к. 1', 'улица Тестовая, д. 3'));
 });
+
+test('лаборатория: запрос начинается сегодня, будущие даты фильтруются локально', async () => {
+  for (const scenario of ['bookLab', 'shiftLab']) {
+    const extended = JSON.parse(JSON.stringify(schedule));
+    const later = JSON.parse(JSON.stringify(extended.payload.scheduleOfDay[0]).replaceAll('2026-09-24', '2026-09-25'));
+    extended.payload.scheduleOfDay.push(later);
+    const expected = { dateFrom: '2026-09-23', dateTo: '2026-09-25' };
+    const api = fakeApi([
+      ['getDoctorsInfoForLI', (body) => {
+        assert.deepEqual(body.assignment.period, expected);
+        return { ok: true, json: doctorsLi };
+      }],
+      ['getAvailableResourceScheduleInfo', (body) => {
+        assert.deepEqual(body.period, expected);
+        return { ok: true, json: extended };
+      }],
+    ]);
+    const target = { ...labTarget, scenario, dateFrom: '2026-09-25', dateTo: '2026-09-25',
+      ...(scenario === 'shiftLab' ? { current: '2026-09-30T12:50:00+03:00', anyTime: true,
+        source: { ...labTarget.source, appointmentId: 700000000002 } } : {}) };
+    const r = await createTargets({ api, filters, util }).search(target, { now: NOW, appointments: [] });
+    assert.equal(r.candidates.length, 2);
+    assert.ok(r.candidates.every(c => c.slot.startTime.startsWith('2026-09-25')));
+    assert.equal(target.dateFrom, '2026-09-25');
+  }
+});

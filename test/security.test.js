@@ -10,7 +10,7 @@ const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'dist/emias-slot-hunter.user.js');
-const RELEASE_URL = 'https://raw.githubusercontent.com/polinalamponi/emias-slot-hunter/release/dist/emias-slot-hunter.user.js';
+const RELEASE_URL = 'https://raw.githubusercontent.com/LasLac/emias-slot-hunter/feature/enhanced-slot-hunter/dist/emias-slot-hunter.user.js';
 
 function split() {
   const src = fs.readFileSync(DIST, 'utf8');
@@ -38,7 +38,7 @@ test('шапка: никаких разрешений Tampermonkey и внешн
   }
 });
 
-test('шапка: обновления приходят только из ветки release', () => {
+test('шапка: обновления приходят только из рабочей ветки форка', () => {
   const { meta } = split();
   assert.deepEqual(values(meta, 'updateURL'), [RELEASE_URL]);
   assert.deepEqual(values(meta, 'downloadURL'), [RELEASE_URL]);

@@ -83,7 +83,10 @@
     // действия направления), а если и его нет — смотрим на 30 дней вперёд.
     const period = (t, now) => {
       const today = util.mskDate(new Date(now));
-      const dateFrom = t.dateFrom && t.dateFrom > today ? t.dateFrom : today;
+      const isLab = t.scenario === 'bookLab' || t.scenario === 'shiftLab';
+      // ЕМИАС может вернуть SA_REFERRAL_FOR_FUTURE при будущей дате начала периода.
+      // Для лаборатории запрашиваем с сегодняшнего дня; pickSlots сохраняет ограничения цели.
+      const dateFrom = !isLab && t.dateFrom && t.dateFrom > today ? t.dateFrom : today;
       const explicitLast = t.onlyDay || (t.current && !t.anyTime ? t.current.slice(0, 10) : t.dateTo) || t.dateTo;
       const defaultHorizon = () => util.mskDate(new Date(now + 30 * 24 * 3600000));
       const last = explicitLast || t.deadline || defaultHorizon();
